@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<!-- ============ GRAVADOR DE TELA - VERSÃO 5 (programa .exe) ============ -->
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- NOME NA ABA DO NAVEGADOR: troque o texto na linha de baixo -->
+<title>Gravador de Tela</title>
+
+<!-- ====================== STYLE ====================== -->
+<style>
+/* ---------- CORES (mude só aqui) ----------
+   Para consultar:
+   Azul-petróleo #0F6E73 | Azul #1D4ED8 | Roxo #6D28D9
+   Rosa #BE185D | Verde #15803D | Vermelho #B91C1C
+   Cinza-claro #EEF3F4 | Branco #FFFFFF | Preto #17252A */
+:root{
+  /* cor do fundo da página */
+  --fundo:#EEF3F4;
+  /* cor das caixas */
+  --caixa:#FFFFFF;
+  /* cor dos textos */
+  --texto:#17252A;
+  /* cor dos botões e do título */
+  --principal:#0F6E73;
+  /* cor do texto dentro dos botões */
+  --texto-botao:#FFFFFF;
+  /* cor do retângulo que marca a área */
+  --marca:#F87171; /* vermelho claro */
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--texto);font-family:system-ui,Arial,sans-serif}
+main{max-width:900px;margin:auto;padding:20px}
+h1{color:var(--principal);margin:8px 0}
+.caixa{background:var(--caixa);border-radius:14px;padding:18px}
+button,.baixar{display:inline-block;font-size:1rem;padding:12px 20px;margin:6px 6px 6px 0;border:0;border-radius:10px;
+  background:var(--principal);color:var(--texto-botao);text-decoration:none;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+/* os 4 botões com o mesmo tamanho, lado a lado (2 em tela pequena) */
+.botoes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.botoes button{margin:0;padding:14px 4px;width:100%}
+@media(max-width:600px){.botoes{grid-template-columns:repeat(2,1fr)}}
+.baixar{display:block;text-align:center;margin:10px 0 0}
+canvas{display:block;width:100%;margin-top:12px;border:1px solid var(--principal);cursor:crosshair;touch-action:none}
+[hidden]{display:none}
+/* ---------- TÍTULO, SUBTÍTULO E TEXTOS DISCRETOS ---------- */
+h1{margin:0;font-size:1.6rem}
+.sub{margin:2px 0 8px;opacity:.75}
+.explicacao{font-size:.88rem;opacity:.75;line-height:1.6;padding-left:22px}
+/* botãozinho de esconder/mostrar a explicação */
+#ajuda{background:none;color:var(--principal);padding:4px 0;margin:0;font-size:.85rem;text-decoration:underline}
+.frase{text-align:center;font-size:.85rem;opacity:.7;margin:16px 0 0}
+</style>
+</head>
+<body>
+
+<!-- ====================== HTML ====================== -->
+<main>
+  <div class="caixa">
+    <!-- TÍTULO DA PÁGINA: troque o texto na linha de baixo -->
+    <h1>Gravador de Tela</h1>
+    <!-- SUBTÍTULO: troque o texto na linha de baixo -->
+    <p class="sub">Grave a área que quiser, com áudio</p>
+
+    <!-- NOME DO BOTÃO DA EXPLICAÇÃO: troque o texto na linha de baixo (e também no Script) -->
+    <button id="ajuda" aria-expanded="false">Mostrar explicação de como usar</button>
+    <!-- PASSO A PASSO: cada linha <li> é um passo -->
+    <ol class="explicacao" id="explicacao" hidden>
+      <li>Deixe o YouTube aberto no navegador e abra o gravador.</li>
+      <li>Clique em <b>Escolher tela</b>.</li>
+      <li>Aparece a lista de telas e janelas abertas.</li>
+      <li>Escolha a <b>janela do navegador com o YouTube</b>.</li>
+      <li>O vídeo aparece aqui embaixo.</li>
+      <li>Marque a área de gravação arrastando o mouse.</li>
+      <li>Volte ao YouTube e dê play no vídeo.</li>
+      <li>Volte ao gravador e clique em <b>Gravar</b>.</li>
+      <li>Clique em <b>Parar</b>.</li>
+      <li>Aparece o botão <b>Baixar</b>.</li>
+    </ol>
+
+    <p><label><input type="checkbox" id="microfone"> Gravar também o meu microfone</label></p>
+
+    <div class="botoes">
+      <button id="escolher">Escolher tela</button>
+      <button id="gravar" disabled>Gravar</button>
+      <button id="parar" disabled>Parar</button>
+      <button id="nova" disabled>Nova gravação</button>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="resultado"></div>
+    <canvas id="previa" hidden></canvas>
+    <!-- FRASE DO FINAL: troque o texto na linha de baixo -->
+    <p class="frase">Grave seus melhores momentos!</p>
+  </div>
+</main>
+
+<!-- ====================== SCRIPT ====================== -->
+<script>
+const $ = id => document.getElementById(id);
+const previa = $("previa"), ctx = previa.getContext("2d");
+const video = document.createElement("video");
+video.muted = true;
+
+let tela = null, mic = null, som = null, gravador = null, relogio = null;
+let cronometro = null, corte = null, area = null, inicio = null, saida = null, ctxSaida = null, tempo = 0;
+
+const aviso = texto => $("status").textContent = texto;
+
+/* ---------- ESCONDER / MOSTRAR A EXPLICAÇÃO (abre sempre oculta) ---------- */
+$("ajuda").onclick = () => {
+  const mostrar = $("explicacao").hidden;
+  $("explicacao").hidden = !mostrar;
+  /* NOMES DO BOTÃO: troque os textos na linha de baixo */
+  $("ajuda").textContent = mostrar ? "Ocultar explicação" : "Mostrar explicação de como usar";
+  $("ajuda").setAttribute("aria-expanded", mostrar);
+};
+
+/* ---------- RELÓGIO QUE NÃO PARA quando você muda de guia ---------- */
+function criarRelogio(){
+  const codigo = "setInterval(()=>postMessage(0), 1000/30)"; /* 30 quadros por segundo */
+  const r = new Worker(URL.createObjectURL(new Blob([codigo])));
+  r.onmessage = desenhar;
+  return r;
+}
+
+/* ---------- RECORTAR A ÁREA direto no vídeo (não trava ao mudar de guia) ---------- */
+function recortar(a){
+  const trilha = tela.getVideoTracks()[0].clone();
+  const entrada = new MediaStreamTrackProcessor({track:trilha});
+  const gerador = new MediaStreamTrackGenerator({kind:"video"});
+  const par = n => Math.floor(n/2)*2; /* o vídeo precisa de medidas pares */
+  const tesoura = new TransformStream({
+    transform(quadro, saidaQuadros){
+      const w = Math.max(2, par(Math.min(a.w, quadro.displayWidth)));
+      const h = Math.max(2, par(Math.min(a.h, quadro.displayHeight)));
+      const x = par(Math.min(a.x, quadro.displayWidth-w));
+      const y = par(Math.min(a.y, quadro.displayHeight-h));
+      const base = quadro.visibleRect;
+      saidaQuadros.enqueue(new VideoFrame(quadro, {
+        visibleRect:{x:base.x+x, y:base.y+y, width:w, height:h}, displayWidth:w, displayHeight:h
+      }));
+      quadro.close();
+    }
+  });
+  entrada.readable.pipeThrough(tesoura).pipeTo(gerador.writable).catch(()=>{});
+  corte = {parar(){ trilha.stop(); gerador.stop(); }};
+  return new MediaStream([gerador]);
+}
+
+/* ---------- DESENHAR A PRÉVIA E A ÁREA MARCADA ---------- */
+function desenhar(){
+  if(!video.videoWidth) return;
+  if(previa.width!==video.videoWidth || previa.height!==video.videoHeight){
+    previa.width = video.videoWidth;
+    previa.height = video.videoHeight;
+  }
+  ctx.drawImage(video,0,0);
+  if(area){
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--marca");
+    ctx.lineWidth = Math.max(3, previa.width/300);
+    ctx.strokeRect(area.x,area.y,area.w,area.h);
+    /* alças nos cantos e nos lados */
+    const t = 9*escala();
+    ctx.fillStyle = ctx.strokeStyle;
+    for(const fx of [0,.5,1]) for(const fy of [0,.5,1])
+      if(fx!==.5 || fy!==.5) ctx.fillRect(area.x+area.w*fx-t/2, area.y+area.h*fy-t/2, t, t);
+  }
+  /* durante a gravação, copia só a área marcada */
+  if(saida) ctxSaida.drawImage(video, saida.x, saida.y, saida.w, saida.h, 0, 0, ctxSaida.canvas.width, ctxSaida.canvas.height);
+}
+
+/* ---------- ESCOLHER A TELA ---------- */
+$("escolher").onclick = async () => {
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+    aviso("Este aparelho não permite gravar a tela. Use o Chrome ou Edge no PC.");
+    return;
+  }
+  const opcoes = {video:{frameRate:30}, audio:true};
+  /* mantém você nesta página depois de escolher a guia */
+  if(window.CaptureController){
+    opcoes.controller = new CaptureController();
+  }
+  try{
+    const nova = await navigator.mediaDevices.getDisplayMedia(opcoes);
+    try{ opcoes.controller?.setFocusBehavior("no-focus-change"); }catch(e){}
+    encerrarTela();
+    tela = nova;
+    video.srcObject = tela;
+    await video.play();
+    area = null;
+    previa.hidden = false;
+    relogio = criarRelogio();
+    $("gravar").disabled = false;
+    aviso((tela.getAudioTracks().length ? "" : "ATENÇÃO: o áudio não foi compartilhado. ") + "Agora arraste o mouse em volta do vídeo.");
+    /* se você clicar em "parar de compartilhar" no navegador */
+    tela.getVideoTracks()[0].onended = () => { parar(); encerrarTela(); };
+  }catch(erro){
+    aviso("Nenhuma tela foi escolhida.");
+  }
+};
+
+function encerrarTela(){
+  if(relogio) relogio.terminate();
+  if(tela) tela.getTracks().forEach(t=>t.stop());
+  tela = relogio = null;
+  $("gravar").disabled = true;
+}
+
+/* ---------- MARCAR A ÁREA COM O MOUSE ---------- */
+function posicao(e){
+  const r = previa.getBoundingClientRect();
+  const limite = (v,max) => Math.max(0, Math.min(max, v));
+  return {
+    x: limite((e.clientX-r.left)*previa.width/r.width, previa.width),
+    y: limite((e.clientY-r.top)*previa.height/r.height, previa.height)
+  };
+}
+/* quantos pontos do vídeo valem 1 ponto da tela */
+function escala(){ return previa.width/(previa.getBoundingClientRect().width||previa.width); }
+
+/* descobre o que está embaixo do mouse: um lado, um canto, o meio ou nada */
+function alvo(p){
+  if(!area) return null;
+  const f = 12*escala(); /* folga para acertar a alça */
+  if(p.x<area.x-f || p.x>area.x+area.w+f || p.y<area.y-f || p.y>area.y+area.h+f) return null;
+  const lados = {
+    e:Math.abs(p.x-area.x)<=f, d:Math.abs(p.x-area.x-area.w)<=f,
+    c:Math.abs(p.y-area.y)<=f, b:Math.abs(p.y-area.y-area.h)<=f
+  };
+  return (lados.e||lados.d||lados.c||lados.b) ? lados : {mover:true};
+}
+
+function cursor(a){
+  if(!a) return "crosshair";
+  if(a.mover) return "move";
+  if((a.e&&a.c)||(a.d&&a.b)) return "nwse-resize";
+  if((a.d&&a.c)||(a.e&&a.b)) return "nesw-resize";
+  return (a.e||a.d) ? "ew-resize" : "ns-resize";
+}
+
+previa.onpointerdown = e => {
+  if(gravador && gravador.state==="recording") return; /* não muda durante a gravação */
+  const p = posicao(e);
+  inicio = {p, alvo:alvo(p), antes:area && {...area}};
+  previa.setPointerCapture(e.pointerId);
+};
+previa.onpointermove = e => {
+  const p = posicao(e);
+  if(!inicio){ previa.style.cursor = cursor(alvo(p)); return; }
+  const {alvo:al, antes} = inicio;
+  const dx = p.x-inicio.p.x, dy = p.y-inicio.p.y;
+  if(al && al.mover){        /* move o retângulo inteiro */
+    area = {...antes,
+      x:Math.max(0,Math.min(previa.width-antes.w, antes.x+dx)),
+      y:Math.max(0,Math.min(previa.height-antes.h, antes.y+dy))};
+    return;
+  }
+  let x1, y1, x2, y2;
+  if(al){                    /* puxa só o lado ou o canto escolhido */
+    x1=antes.x; y1=antes.y; x2=x1+antes.w; y2=y1+antes.h;
+    if(al.e) x1=p.x;
+    if(al.d) x2=p.x;
+    if(al.c) y1=p.y;
+    if(al.b) y2=p.y;
+  }else{                     /* marca um retângulo novo */
+    x1=inicio.p.x; y1=inicio.p.y; x2=p.x; y2=p.y;
+  }
+  area = {x:Math.min(x1,x2), y:Math.min(y1,y2), w:Math.abs(x2-x1), h:Math.abs(y2-y1)};
+};
+previa.onpointerup = () => {
+  if(!inicio) return;
+  inicio = null;
+  if(area && (area.w<20 || area.h<20)) area = null; /* clique fora = tela toda */
+  aviso(area ? "Área marcada. Ajuste pelas alças ou clique em Gravar." : "Sem área marcada: vai gravar a tela toda.");
+};
+
+/* ---------- GRAVAR ---------- */
+$("gravar").onclick = async () => {
+  $("gravar").disabled = true;
+  $("resultado").innerHTML = "";
+  $("nova").disabled = true;
+  try{
+    mic = $("microfone").checked ? await navigator.mediaDevices.getUserMedia({audio:true}) : null;
+  }catch(erro){
+    aviso("Não foi possível usar o microfone. Desmarque a opção ou libere no navegador.");
+    $("gravar").disabled = false;
+    return;
+  }
+  const a = area || {x:0, y:0, w:previa.width, h:previa.height};
+  let fluxo;
+  if(window.MediaStreamTrackProcessor && window.MediaStreamTrackGenerator){
+    fluxo = recortar(a);              /* Chrome e Edge */
+  }else{                              /* outros navegadores */
+    const c = document.createElement("canvas");
+    c.width = Math.floor(a.w/2)*2;
+    c.height = Math.floor(a.h/2)*2;
+    ctxSaida = c.getContext("2d");
+    saida = a;
+    desenhar();
+    fluxo = c.captureStream(30);
+  }
+
+  /* junta o som da guia com o microfone */
+  const fontes = [tela, mic].filter(f => f && f.getAudioTracks().length);
+  if(fontes.length){
+    som = new AudioContext();
+    const mistura = som.createMediaStreamDestination();
+    fontes.forEach(f => som.createMediaStreamSource(f).connect(mistura));
+    fluxo.addTrack(mistura.stream.getAudioTracks()[0]);
+  }
+
+  /* usa MP4 se o navegador permitir, senão WEBM */
+  const tipo = ["video/mp4","video/webm"].find(t => MediaRecorder.isTypeSupported(t));
+  const partes = [];
+  gravador = new MediaRecorder(fluxo, {mimeType:tipo, videoBitsPerSecond:3000000});
+  gravador.ondataavailable = e => partes.push(e.data);
+  gravador.onstop = () => mostrarVideo(new Blob(partes,{type:tipo}), tipo.split("/")[1]);
+  gravador.start(1000);
+
+  tempo = Date.now();
+  $("parar").disabled = false;
+  $("escolher").disabled = true;
+  mostrarTempo();
+  cronometro = setInterval(mostrarTempo, 500);
+};
+
+/* ---------- TEMPO DE GRAVAÇÃO (minutos:segundos) ---------- */
+function mostrarTempo(){
+  const seg = Math.floor((Date.now()-tempo)/1000);
+  const dois = n => String(n).padStart(2,"0");
+  $("status").innerHTML = '<span class="bolinha">●</span> Gravando... ' + dois(Math.floor(seg/60)) + ":" + dois(seg%60);
+}
+
+/* ---------- PARAR ---------- */
+function parar(){
+  if(!gravador || gravador.state==="inactive") return;
+  clearInterval(cronometro);
+  gravador.stop();
+  saida = null;
+  if(corte) corte.parar();
+  corte = null;
+  if(mic) mic.getTracks().forEach(t=>t.stop());
+  if(som) som.close();
+  mic = som = null;
+  $("parar").disabled = true;
+  $("escolher").disabled = false;
+  $("gravar").disabled = !tela;
+}
+$("parar").onclick = parar;
+
+/* ---------- NOVA GRAVAÇÃO (mantém a mesma guia e a mesma área) ---------- */
+$("nova").onclick = () => {
+  $("resultado").innerHTML = "";
+  $("nova").disabled = true;
+  $("gravar").disabled = !tela;
+  aviso(tela ? "Dê play no vídeo e clique em Gravar. Para mudar a área, arraste de novo." : "Clique em Escolher tela.");
+};
+
+/* ---------- BOTÃO BAIXAR ---------- */
+function mostrarVideo(blob, extensao){
+  const link = document.createElement("a");
+  link.className = "baixar";
+  link.href = URL.createObjectURL(blob);
+  link.download = "gravacao-" + tempo + "." + extensao;
+  link.textContent = "Baixar vídeo (" + extensao.toUpperCase() + ")";
+  $("resultado").appendChild(link);
+  $("gravar").disabled = true;
+  $("nova").disabled = false;
+  aviso("Pronto! Baixe o vídeo. Para gravar outro, clique em Nova gravação.");
+}
+</script>
+</body>
+</html>
